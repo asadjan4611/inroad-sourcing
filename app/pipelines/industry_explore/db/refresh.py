@@ -194,6 +194,24 @@ async def latest_published_all(db: AsyncSession) -> list[Refresh]:
     return list(rows)
 
 
+async def held_for_drop_since(db: AsyncSession, *, industry_slug: str, since: Any) -> int:
+    """Refreshes held because a total fell, completed after `since` (the
+    last publish): how long the fall has lasted."""
+    return (
+        await db.scalar(
+            select(func.count())
+            .select_from(Refresh)
+            .where(
+                Refresh.industry_slug == industry_slug,
+                Refresh.publish_state == "held",
+                Refresh.hold_reason.like("%\\_dropped:%"),
+                Refresh.completed_at > since,
+            )
+        )
+        or 0
+    )
+
+
 async def stale_running(
     db: AsyncSession, *, max_attempts: int, limit: int
 ) -> list[tuple[UUID, int]]:

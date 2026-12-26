@@ -386,6 +386,37 @@ def test_a_stored_refresh_totals_with_run_details_still_compare():
     )
 
 
+def test_a_fall_in_a_small_total_never_holds():
+    before = {"companies": 100, "funding_rounds_12m": 1, "problems": 8}
+    now = {"companies": 100, "funding_rounds_12m": 0, "problems": 8}
+    assert decide(now, before, hold_below_share=0.5, hold_min_total=10) == (True, None)
+    assert decide(now, before, hold_below_share=0.5, hold_min_total=1) == (
+        False,
+        "funding_rounds_12m_dropped:1->0",
+    )
+    big = {"companies": 100, "funding_rounds_12m": 0, "problems": 8}
+    assert decide({**big, "companies": 9}, big, hold_below_share=0.5, hold_min_total=10) == (
+        False,
+        "companies_dropped:100->9",
+    )
+
+
+def test_a_fall_that_lasts_publishes_by_itself():
+    before = {"companies": 100}
+    kw = {"hold_below_share": 0.5, "release_after_runs": 3}
+    assert decide({"companies": 40}, before, held_runs=0, **kw)[0] is False
+    assert decide({"companies": 40}, before, held_runs=1, **kw)[0] is False
+    assert decide({"companies": 40}, before, held_runs=2, **kw) == (True, None)
+    # Without the release rule a hold waits for a person.
+    assert decide({"companies": 40}, before, held_runs=9, hold_below_share=0.5)[0] is False
+
+
+def test_the_policy_turns_both_rules_on():
+    from app.pipelines.industry_explore.core.policy import DEFAULT_POLICY
+
+    assert DEFAULT_POLICY.hold_min_total > 1 and DEFAULT_POLICY.hold_release_after_runs > 1
+
+
 def test_people_with_research_titles_are_researchers_founders_stay_founders():
     from app.pipelines.industry_explore.steps.people.rules import pick
     from app.schemas.company_people import Affiliation, PersonView, Role

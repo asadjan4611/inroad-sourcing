@@ -51,6 +51,7 @@ def default_stages(
     problems: ModelStep,
     primer: ModelStep,
     previous_totals: dict[str, int] | None,
+    held_runs: int = 0,
 ) -> list[Stage]:
     return [
         CollectStage(sessions, sites),
@@ -60,5 +61,5 @@ def default_stages(
         PeopleStage(sessions),
         ProblemsStage(problems),
         PrimerStage(primer),
-        PublishStage(previous_totals),
+        PublishStage(previous_totals, held_runs),
     ]

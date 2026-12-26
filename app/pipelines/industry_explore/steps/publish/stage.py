@@ -21,8 +21,9 @@ class PublishStage:
     name = "publish"
     required = True
 
-    def __init__(self, previous_totals: dict[str, int] | None) -> None:
+    def __init__(self, previous_totals: dict[str, int] | None, held_runs: int = 0) -> None:
         self._previous_totals = previous_totals
+        self._held_runs = held_runs
 
     async def run(self, state: RefreshState) -> None:
         industry = state.industry
@@ -66,4 +67,7 @@ class PublishStage:
             self._previous_totals,
             hold_below_share=state.policy.hold_below_share,
             first_version_min_companies=state.policy.custom_first_publish_min_companies,
+            hold_min_total=state.policy.hold_min_total,
+            held_runs=self._held_runs,
+            release_after_runs=state.policy.hold_release_after_runs,
         )

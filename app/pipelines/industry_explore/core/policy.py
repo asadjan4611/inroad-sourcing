@@ -62,6 +62,11 @@ class IndustryRefreshPolicy:
     # Step 7, publish: a fall to under this share of the last published total
     # holds the new version.
     hold_below_share: float = 0.5
+    # A total that was below this never holds: a fall from 1 to 0 is noise.
+    hold_min_total: int = 10
+    # A fall still there on this many refreshes in a row is the new level,
+    # not a broken source: that run publishes with no one approving it.
+    hold_release_after_runs: int = 3
     # An industry a person asked for goes live with no one approving it, so
     # its first version needs at least this many sorted, quoted companies.
     custom_first_publish_min_companies: int = 5

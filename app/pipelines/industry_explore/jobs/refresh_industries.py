@@ -144,6 +144,13 @@ async def refresh_industry(ctx: dict[str, Any], refresh_id: str) -> None:
 
     async with _sessions() as db:
         last = await refresh_db.latest_published(db, industry_slug=industry.slug)
+        held_runs = (
+            await refresh_db.held_for_drop_since(
+                db, industry_slug=industry.slug, since=last.published_at
+            )
+            if last is not None and last.published_at is not None
+            else 0
+        )
     previous = IndustryPackage.model_validate(last.result) if last and last.result else None
     state = RefreshState(
         industry=industry, policy=policy, run_date=claim.run_date, previous=previous
@@ -161,6 +168,7 @@ async def refresh_industry(ctx: dict[str, Any], refresh_id: str) -> None:
             problems=problems,
             primer=primer,
             previous_totals=last.totals if last else None,
+            held_runs=held_runs,
         ),
         meters=meters,
     )
