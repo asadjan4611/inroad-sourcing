@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.discovery.uk_sponsor_register import SponsorRow
+from app.domain.register_discovery import EXPLORE_ONLY_SOURCES
 from app.models.company_signal import CompanySignal
 from app.models.domain_job_board import DomainJobBoard
 from app.models.register_discovery import RegisterDiscovery
@@ -61,7 +62,8 @@ async def domains_named_like_sponsors(db: AsyncSession) -> list[str]:
         select(CompanySignal.domain.label("domain")),
         select(DomainJobBoard.domain.label("domain")),
         select(RegisterDiscovery.domain.label("domain")).where(
-            RegisterDiscovery.domain.is_not(None)
+            RegisterDiscovery.domain.is_not(None),
+            RegisterDiscovery.source.not_in(EXPLORE_ONLY_SOURCES),
         ),
     ).subquery()
     key = func.regexp_replace(

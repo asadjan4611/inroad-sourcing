@@ -119,6 +119,25 @@ async def test_due_domains_skip_fresh_checks_and_leads_without_a_domain(db_sessi
     assert due == ["new.com", "stale.com"]
 
 
+async def test_due_domains_skip_explore_only_leads(db_session):
+    now = datetime.now(UTC)
+    for source, domain, ext in (
+        ("olostep_industry", "seeded.com", "climate:1"),
+        ("wikidata_industry", "wiki.com", "climate:2"),
+        ("company_dataset", "loaded.com", "3"),
+        ("company_dataset", "both.com", "4"),
+        ("sec_edgar", "both.com", "5"),
+    ):
+        db_session.add(
+            RegisterDiscovery(
+                source=source, external_id=ext, company_name="Acme", country="US", domain=domain
+            )
+        )
+    await db_session.flush()
+    due = await ats_db.due_domains(db_session, checked_before=now - timedelta(days=7), limit=10)
+    assert due == ["both.com"]
+
+
 async def test_saving_again_replaces_the_row(db_session):
     now = datetime.now(UTC)
     for count in (2, 5):

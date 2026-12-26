@@ -64,6 +64,19 @@ async def test_domains_match_by_domain_label_and_by_lead_name(client, db_session
     assert body == {"domains": ["acme-robotics.io", "monzo.com"], "register": "uk_sponsor"}
 
 
+async def test_explore_only_leads_are_never_matched(client, db_session):
+    await uk_db.replace_register(db_session, rows=parse(REGISTER), register_date=None)
+    for source, key in (("olostep_industry", "fintech:1"), ("company_dataset", "2")):
+        await register_db.insert_batch(
+            db_session, [RegisterEntry(source, key, "Acme Robotics Ltd", "GB", domain="monzo.com")]
+        )
+    await db_session.flush()
+
+    body = (await client.get(PATH, params={"register": "uk_sponsor"}, headers=_headers())).json()
+
+    assert body["domains"] == []
+
+
 async def test_limit_caps_the_domains(client, db_session):
     await _seed(db_session)
 

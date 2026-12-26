@@ -266,3 +266,18 @@ async def test_claim_any_spans_sources_and_skips_processed(db_session):
     again = await register_db.claim_unprocessed_any(db_session, 10)
     assert {r.id for r in again} == {r.id for r in claimed[1:]}
     assert len(await register_db.claim_unprocessed_any(db_session, 1)) == 1
+
+
+@pytest.mark.asyncio
+async def test_claim_any_never_takes_explore_only_leads(db_session):
+    await register_db.insert_batch(
+        db_session,
+        [
+            _entry("yc", "1"),
+            _entry("olostep_industry", "climate:2"),
+            _entry("wikidata_industry", "climate:3"),
+            _entry("company_dataset", "4"),
+        ],
+    )
+    claimed = await register_db.claim_unprocessed_any(db_session, 10)
+    assert [r.source for r in claimed] == ["yc"]

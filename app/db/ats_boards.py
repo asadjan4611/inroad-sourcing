@@ -6,17 +6,20 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.register_discovery import EXPLORE_ONLY_SOURCES
 from app.models.ats_board import AtsBoard
 from app.models.register_discovery import RegisterDiscovery
 
 
 async def due_domains(db: AsyncSession, *, checked_before: datetime, limit: int) -> list[str]:
     """Lead domains never probed first, then the longest unchecked, but only
-    those not probed since `checked_before`."""
+    those not probed since `checked_before`. Explore's own leads are not
+    probed: a domain counts only through another source's lead."""
     stmt = (
         select(RegisterDiscovery.domain)
         .outerjoin(AtsBoard, AtsBoard.domain == RegisterDiscovery.domain)
         .where(RegisterDiscovery.domain.is_not(None))
+        .where(RegisterDiscovery.source.not_in(EXPLORE_ONLY_SOURCES))
         .where((AtsBoard.checked_at.is_(None)) | (AtsBoard.checked_at < checked_before))
         .group_by(RegisterDiscovery.domain, AtsBoard.checked_at)
         .order_by(AtsBoard.checked_at.asc().nulls_first(), RegisterDiscovery.domain)

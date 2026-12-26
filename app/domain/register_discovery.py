@@ -57,6 +57,16 @@ class RegisterSource(StrEnum):
     COMPANY_DATASET = "company_dataset"
 
 
+# Leads only Industry Explore reads: its seeds and the loaded company file.
+# Register processing, ATS probing and the visa sponsor match skip them, so
+# they never get paid research or push other sources' leads out.
+EXPLORE_ONLY_SOURCES: tuple[str, ...] = (
+    RegisterSource.OLOSTEP_INDUSTRY.value,
+    RegisterSource.WIKIDATA_INDUSTRY.value,
+    RegisterSource.COMPANY_DATASET.value,
+)
+
+
 @dataclass(frozen=True)
 class RegisterEntry:
     """One raw lead: a company named by a public register.
