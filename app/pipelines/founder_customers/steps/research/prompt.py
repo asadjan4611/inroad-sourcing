@@ -58,7 +58,8 @@ How to decide:
 - "person": keep one person or publication whose readers or viewers are those people.
 - Remove it (keep false) with one "reason":
   "not_a_fit" (another kind of business than its CUSTOMER TYPE, or no use for the product),
-  "competitor" (sells what the PRODUCT does),
+  "competitor" (sells the same kind of thing as WHAT IT IS, or something a buyer would use
+  instead of it, however small or unknown),
   "chain" (one of many branches of a brand), "agency" (an agency, consultancy or outsourcer),
   "government" (a public body), "closed" (says it closed down),
   "wrong_place" (clearly outside WHERE),

@@ -3,6 +3,7 @@ open postings on linked boards, and signals. No crawl, no research run."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import text
@@ -82,13 +83,14 @@ _JOBS = text(
     FROM sourcing.job_postings p
     JOIN sourcing.domain_job_boards d ON d.board_id = p.board_id
     WHERE p.status = 'open'
-      AND (CAST(:pattern AS text) IS NULL OR p.title ILIKE :pattern)
+      AND (CAST(:words AS text[]) IS NULL OR p.title ~* ALL(CAST(:words AS text[])))
       AND (CAST(:country AS text) IS NULL OR p.country = :country)
       -- Most boards don't say: unknown is not "not remote", so only known
       -- onsite or hybrid postings are dropped.
       AND (NOT CAST(:remote AS boolean) OR p.workplace_type IS NULL
            OR p.workplace_type = 'remote')
-    ORDER BY p.posted_at DESC NULLS LAST, p.id
+    -- Titles with the words as typed come first, then the other matches.
+    ORDER BY COALESCE(p.title ILIKE :pattern, false) DESC, p.posted_at DESC NULLS LAST, p.id
     LIMIT :limit
     """
 )
@@ -133,6 +135,18 @@ def _pattern(q: str | None) -> str | None:
     return f"%{escaped}%"
 
 
+def _title_words(q: str | None) -> list[str] | None:
+    """One regex per word (at most 6), all of which the title must match, so
+    "backend engineer" finds "Backend Software Engineer". A word matches where a
+    word starts; a short one must be the whole word ("AI" is not "Aide")."""
+    patterns = []
+    for word in [w for w in re.split(r"[\s,()/|]+", q or "") if w][:6]:
+        start = r"\m" if word[0].isalnum() else ""
+        end = r"\M" if len(word) <= 3 and word[-1].isalnum() else ""
+        patterns.append(f"{start}{re.escape(word)}{end}")
+    return patterns or None
+
+
 async def search(
     db: AsyncSession,
     *,
@@ -160,7 +174,14 @@ async def jobs(
     db: AsyncSession, *, q: str | None, country: str | None, remote: bool, limit: int
 ) -> list[dict[str, Any]]:
     rows = await db.execute(
-        _JOBS, {"pattern": _pattern(q), "country": country, "remote": remote, "limit": limit}
+        _JOBS,
+        {
+            "words": _title_words(q),
+            "pattern": _pattern(q),
+            "country": country,
+            "remote": remote,
+            "limit": limit,
+        },
     )
     return [dict(r._mapping) for r in rows]
 

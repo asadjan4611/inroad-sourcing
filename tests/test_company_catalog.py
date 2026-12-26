@@ -214,3 +214,36 @@ async def test_remote_job_search_keeps_postings_that_do_not_say(client, db_sessi
         "/v1/jobs/search", params={"q": "Engineer", "remote": "true"}, headers=_headers()
     )
     assert "remotezz.example" not in [j["domain"] for j in response.json()["items"]]
+
+
+async def test_job_titles_match_word_by_word(client, db_session):
+    from sqlalchemy import text
+
+    await _open_posting(db_session, "wordjobzz.example")
+
+    async def found(title: str, q: str) -> bool:
+        await db_session.execute(
+            text(
+                "UPDATE sourcing.job_postings SET title = :t "
+                "WHERE source_url = 'https://boards.example/1'"
+            ),
+            {"t": title},
+        )
+        response = await client.get("/v1/jobs/search", params={"q": q}, headers=_headers())
+        return "wordjobzz.example" in [j["domain"] for j in response.json()["items"]]
+
+    assert await found("Backend Software Engineer - Python", "backend engineer")
+    assert await found("Full-Stack Developer", "full stack developer")
+    assert await found("Senior C++ Engineer", "c++ engineer")
+    assert await found("AI Engineer", "AI engineer")
+    assert not await found("Maintenance Engineer", "AI engineer")
+    assert not await found("Backend Developer", "backend engineer")
+
+
+async def test_job_search_reads_far_enough_to_be_filtered(client):
+    async def status(limit: int) -> int:
+        response = await client.get("/v1/jobs/search", params={"limit": limit}, headers=_headers())
+        return response.status_code
+
+    assert await status(500) == 200
+    assert await status(501) == 422

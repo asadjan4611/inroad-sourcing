@@ -26,6 +26,7 @@ from app.pipelines.founder_customers.schemas.customer_search import (
 )
 from app.pipelines.founder_customers.schemas.verdicts import Verdict
 from app.pipelines.founder_customers.shared.text import clean_terms, quote_of
+from app.pipelines.founder_customers.steps.companies.leads import NOTHING_KNOWN
 from app.pipelines.founder_customers.steps.research.page_text import PageText
 from app.pipelines.founder_customers.steps.research.people import CompanyStaff, Staff
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts
@@ -126,7 +127,8 @@ def _kept(
     [why] = clean_terms([verdict.why], limit=1, max_chars=MAX_WHY_CHARS) or [""]
     changes: dict[str, object] = {}
     if why:
-        changes["why"] = f"{why.rstrip('.')}. {customer.why}"
+        known = "" if customer.why == NOTHING_KNOWN else f" {customer.why}"
+        changes["why"] = f"{why.rstrip('.')}.{known}"
     if proof is not None:
         changes["proof"] = [proof, *customer.proof][:max_proofs]
     fit = STRONG if verdict.fit.strip().casefold() == "strong" else POSSIBLE

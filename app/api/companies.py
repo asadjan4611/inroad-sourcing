@@ -45,7 +45,9 @@ async def search_jobs(
     q: str | None = Query(None, min_length=2, max_length=100),
     country: str | None = Query(None, pattern=r"^[A-Z]{2}$"),
     remote: bool = False,
-    limit: int = Query(20, ge=1, le=100),
+    # Higher than the other searches: the caller filters by where the person can
+    # work, which drops most rows, and an older opening must still be reached.
+    limit: int = Query(20, ge=1, le=500),
     caller: ServiceCaller = Depends(_read_caller),
     db: AsyncSession = Depends(get_db),
 ) -> JobSearchResponse:

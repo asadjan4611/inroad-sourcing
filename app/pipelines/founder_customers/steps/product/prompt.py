@@ -25,8 +25,10 @@ class Segment(BaseModel):
     name: str = Field(
         max_length=120,
         description=(
-            "A kind of business that would pay, named by what it makes or does so a stranger "
-            'could search for it: "AI sales prospecting tools", never "SaaS companies"'
+            "A kind of business that would buy and use this product, named by what that business "
+            "does so a stranger could search for it. Never a business that sells this kind of "
+            'product: for a booking tool "recruiting agencies", never "scheduling software" and '
+            'never "SaaS companies"'
         ),
     )
     why: str = Field(max_length=200, description="Why they need it, in one short sentence")

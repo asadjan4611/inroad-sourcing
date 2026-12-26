@@ -24,6 +24,8 @@ Write a JSON object: {{"companies": [{{"name": ..., "type": ..., "result": ..., 
   itself when the result is that company's own website (then "own_site" is true). Never the
   site that published an article or a list, a competitor of the business, or a huge platform.
   Set "result" to the RESULT number and "page" to null.
+- A company that sells the same kind of thing as CATEGORY is a competitor, not a customer, even
+  when the result is its own site. Leave it out.
 - From a PAGE: only names that are real companies, copied exactly as listed. Set "page" to the
   PAGE number and "result" to null. "own_site" is false.
 - "type" is the id of the CUSTOMER TYPE the company most likely is.

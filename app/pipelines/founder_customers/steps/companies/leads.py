@@ -223,22 +223,22 @@ def remove_not_customers(
 _SHOWN = frozenset({NEED, COMPETITOR, ROLE, ROLE_WORD, TECH})
 
 
+NOTHING_KNOWN = "Looks like your kind of customer."
+
+
 def why(candidate: Candidate) -> str:
-    """One line built from what was matched, never written by a model."""
-    sources = [SOURCE_NAMES[s] for s in sorted(candidate.sources)]
-    found = "Found by " + (
-        sources[0] if len(sources) == 1 else ", ".join(sources[:-1]) + " and " + sources[-1]
-    )
+    """What is known about this company, never written by a model. The founder reads it
+    as the reason to write now, so how the search found it is left out."""
     shown = [text for kind, text in candidate.matches.values() if kind in _SHOWN][:3]
     customer_of = [text for kind, text in candidate.matches.values() if kind == CUSTOMER_OF]
-    parts = [found + "."]
+    parts = []
     if customer_of:
         parts.append("Listed as a customer of " + ", ".join(customer_of[:2]) + ".")
     if shown:
-        parts.append("Matches " + ", ".join(f'"{t}"' for t in shown) + ".")
+        parts.append("Mentions " + ", ".join(f'"{t}"' for t in shown) + ".")
     if candidate.funded:
         parts.append("Raised funding in the last year.")
-    return " ".join(parts)
+    return " ".join(parts) or NOTHING_KNOWN
 
 
 _STOP_WORDS = frozenset(

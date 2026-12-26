@@ -228,7 +228,7 @@ def test_own_product_competitors_excluded_companies_and_non_companies_are_remove
     assert removed == {"own_product": 1, "competitors": 1, "excluded": 1, "not_companies": 1}
 
 
-def test_the_why_line_says_where_it_was_found_and_what_matched():
+def test_the_why_line_says_what_is_known_not_how_it_was_found():
     [candidate] = merge(
         [lead(), lead(source=COMPETITOR_CUSTOMERS, match="Vanta", kind=CUSTOMER_OF)],
         max_proofs=3,
@@ -236,8 +236,8 @@ def test_the_why_line_says_where_it_was_found_and_what_matched():
     candidate.funded = True
 
     assert why(candidate) == (
-        "Found by a competitor's customer page and job posts. Listed as a customer of Vanta. "
-        'Matches "migrate to Kubernetes". Raised funding in the last year.'
+        "Listed as a customer of Vanta. "
+        'Mentions "migrate to Kubernetes". Raised funding in the last year.'
     )
 
 
