@@ -18,7 +18,12 @@ from app.pipelines.industry_explore.db.sessions import Sessions
 from app.pipelines.industry_explore.schemas.answers import SortAnswer
 from app.pipelines.industry_explore.schemas.package import Company, SourceRef
 from app.pipelines.industry_explore.shared.model_calls import ModelStep, data_room
-from app.pipelines.industry_explore.steps.sort.prompt import choices, company_line, system_prompt
+from app.pipelines.industry_explore.steps.sort.prompt import (
+    choices,
+    company_line,
+    place_line,
+    system_prompt,
+)
 from app.pipelines.industry_explore.steps.sort.rules import SortInput, labels_from
 
 logger = logging.getLogger(__name__)
@@ -88,7 +93,7 @@ class SortStage:
         room = min(
             state.policy.sort_max_input_bytes,
             data_room(prompt, SortAnswer, max_input=self._model.max_input_bytes),
-        )
+        ) - len(place_line(state.industry).encode())
         totals = {"accepted": 0, "none": 0, "rejected": 0}
         groups = batches(todo, size=state.policy.sort_batch_size, room=room)
         gate = asyncio.Semaphore(state.policy.sort_concurrency)
@@ -99,7 +104,9 @@ class SortStage:
                 if spent.is_set():
                     state.removed["sort_waiting"] += len(group)
                     return
-                source = "\n".join(company_line(i.number, i.name, i.domain, i.text) for i in group)
+                source = place_line(state.industry) + "\n".join(
+                    company_line(i.number, i.name, i.domain, i.text) for i in group
+                )
                 try:
                     answer = await self._model.ask(
                         system_prompt=prompt, source_data=source, schema=SortAnswer

@@ -36,12 +36,29 @@ def choices(industry: Industry, core: Sequence[Industry]) -> Sequence[Industry]:
     return (industry,) if industry.custom else core
 
 
+def _name(industry: Industry) -> str:
+    """The name without the place a person typed: that text is never part
+    of the instructions, only of the data (place_line)."""
+    suffix = f" in {industry.location}" if industry.location else ""
+    if suffix and industry.name.endswith(suffix):
+        return industry.name[: -len(suffix)]
+    return industry.name
+
+
 def system_prompt(industries: Sequence[Industry]) -> str:
     lines = [
-        f"- {i.slug}: {i.name} ({i.blurb}); " + ", ".join(sub.slug for sub in i.sub_industries)
+        f"- {i.slug}: {_name(i)} ({i.blurb}); " + ", ".join(sub.slug for sub in i.sub_industries)
         for i in industries
     ]
     return SYSTEM_PROMPT + "\n".join(lines)
+
+
+def place_line(industry: Industry) -> str:
+    """For an industry asked for in one place: that place, as data in the
+    message, never in the system prompt."""
+    if not industry.location:
+        return ""
+    return f"The companies were found by searches for this place: {industry.location}\n\n"
 
 
 def company_line(number: int, name: str, domain: str, text: str) -> str:

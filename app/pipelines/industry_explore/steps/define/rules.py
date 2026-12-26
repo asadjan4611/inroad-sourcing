@@ -36,18 +36,37 @@ def asked_key(words: str) -> str | None:
     return key
 
 
-_PLACE = re.compile(r"^[a-z][a-z .,'-]{1,39}$")
+# A place name: letters, single spaces and the punctuation real names use
+# ("Côte d'Ivoire", "St. Lucia", "Guinea-Bissau"), at most a few words.
+_PLACE = re.compile(r"^[^\W\d_]+(?:(?:[.,'-] ?| )[^\W\d_]+)*\.?$")
+MIN_PLACE, MAX_PLACE = 2, 40
+MAX_PLACE_WORDS = 5
+# Words no country or region has but instructions to a model do: a typed
+# place becomes a public industry name and is shown to the sort model.
+_NOT_A_PLACE = frozenset(
+    {"ignore", "instruction", "instructions", "prompt", "system", "assistant", "user",
+     "model", "answer", "respond", "reply", "output", "previous", "above", "below",
+     "disregard", "forget", "pretend", "role", "you", "your", "must", "should", "please",
+     "always", "never", "rule", "rules", "json", "null", "industry", "slug", "quote"}
+)  # fmt: skip
+_ANYWHERE = ("anywhere", "worldwide", "global", "any")
 
 
 def clean_location(text: str | None) -> str | None:
     """A country or region as typed, capitalised; None when it is empty,
-    "anywhere", or cannot be a place name."""
+    "anywhere", or cannot be a place name. Strict: a place becomes part of a
+    public industry's name, so anything but a short plain name is dropped."""
     place = " ".join((text or "").split())
-    if not place or place.lower() in ("anywhere", "worldwide", "global", "any"):
+    if not place or place.lower() in _ANYWHERE:
         return None
-    if not _PLACE.match(place.lower()):
+    if not MIN_PLACE <= len(place) <= MAX_PLACE or not _PLACE.match(place):
         return None
-    return " ".join(w[:1].upper() + w[1:] for w in place.split(" "))
+    words = place.split(" ")
+    if len(words) > MAX_PLACE_WORDS:
+        return None
+    if {w.strip(".,'-").casefold() for w in words} & _NOT_A_PLACE:
+        return None
+    return " ".join(w[:1].upper() + w[1:] for w in words)
 
 
 def slugify(text: str) -> str:
