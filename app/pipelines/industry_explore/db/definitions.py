@@ -92,10 +92,31 @@ async def created_today(db: AsyncSession) -> int:
     )
 
 
-async def create(db: AsyncSession, *, values: dict[str, Any]) -> IndustryDefinition:
-    """A second ask for the same words, at the same moment, gets the first row."""
+# One lock for every new industry: the day's count and the insert happen
+# under it, so two asks at the same moment cannot both pass the limit.
+NEW_INDUSTRY_LOCK = 7_301_208_001
+
+
+async def _same(db: AsyncSession, values: dict[str, Any]) -> IndustryDefinition | None:
+    return await by_asked(db, values["asked_as"]) or await get(db, values["slug"])
+
+
+async def create(
+    db: AsyncSession, *, values: dict[str, Any], max_new_per_day: int | None = None
+) -> IndustryDefinition | None:
+    """A second ask for the same words, at the same moment, gets the first row.
+    With `max_new_per_day`, None when today's new industries already reached it."""
+    if max_new_per_day is not None:
+        await db.execute(select(func.pg_advisory_xact_lock(NEW_INDUSTRY_LOCK)))
+        existing = await _same(db, values)
+        if existing is not None:
+            await db.commit()
+            return existing
+        if await created_today(db) >= max_new_per_day:
+            await db.rollback()
+            return None
     await db.execute(insert(IndustryDefinition).values(**values).on_conflict_do_nothing())
     await db.commit()
-    row = await by_asked(db, values["asked_as"]) or await get(db, values["slug"])
+    row = await _same(db, values)
     assert row is not None
     return row

@@ -10,6 +10,7 @@ from typing import Any, Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import exception_fields
+from app.core.settings import settings
 from app.domain.llm import LLMError
 from app.pipelines.industry_explore.core import progress
 from app.pipelines.industry_explore.core.industry_list import Industry
@@ -64,12 +65,18 @@ def _matched(key: str, slug: str, via: str) -> None:
 
 
 async def _resolve(
-    db: AsyncSession, key: str, known: list[Industry], model: ModelStep | None
+    db: AsyncSession,
+    key: str,
+    known: list[Industry],
+    model: ModelStep | None,
+    *,
+    allow_new: bool,
 ) -> Industry | dict[str, Any] | IndustryRequestOut:
     """The industry the words name, in this order: the same words as one we
     have (no model call); words the model matched before; words someone asked
     before; else the model, told which ones share a word. Its match is saved.
-    A dict is a new definition, not stored yet."""
+    A dict is a new definition, not stored yet. The model is asked only when
+    a new industry could still be made, so a refused ask costs nothing."""
     hit = exact_match(key, known)
     if hit is not None:
         _matched(key, hit.slug, "words")
@@ -83,6 +90,9 @@ async def _resolve(
     if row is not None and row.location is None:
         _matched(key, row.slug, "asked_before")
         return definitions_db.to_industry(row)
+    refused = await _room(db, allow_new)
+    if refused is not None:
+        return refused
     model = model or define_model()
     if not model.available:
         return IndustryRequestOut(status="unavailable")
@@ -108,6 +118,8 @@ async def _resolve(
 
 
 async def _room(db: AsyncSession, allow_new: bool) -> IndustryRequestOut | None:
+    """A first, cheap check before any model call. The count is checked
+    again under a lock when the row is written (definitions_db.create)."""
     if not allow_new:
         return IndustryRequestOut(status="not_found")
     if await definitions_db.created_today(db) >= MAX_NEW_PER_DAY:
@@ -124,6 +136,9 @@ async def request_industry(
     allow_new: bool = True,
     model: ModelStep | None = None,
 ) -> IndustryRequestOut:
+    if not settings.industry_explore_enabled:
+        # Off: no model call, nothing stored, nothing queued.
+        return IndustryRequestOut(status="unavailable")
     key = asked_key(words)
     if key is None:
         return IndustryRequestOut(status="not_an_industry")
@@ -133,15 +148,14 @@ async def request_industry(
             db, key=key, place=place, redis=redis, allow_new=allow_new, model=model
         )
     known = [i for i in await definitions_db.open_industries(db) if i.location is None]
-    found = await _resolve(db, key, known, model)
+    found = await _resolve(db, key, known, model, allow_new=allow_new)
     if isinstance(found, IndustryRequestOut):
         return found
     if isinstance(found, Industry):
         return await _existing(redis, found.slug, found.name, custom=found.custom)
-    refused = await _room(db, allow_new)
-    if refused is not None:
-        return refused
-    row = await definitions_db.create(db, values=found)
+    row = await definitions_db.create(db, values=found, max_new_per_day=MAX_NEW_PER_DAY)
+    if row is None:
+        return IndustryRequestOut(status="daily_limit")
     await start_seed(redis, row.slug)
     logger.info("industry_request.defined", extra={"extra_fields": {"industry": row.slug}})
     return IndustryRequestOut(status="created", slug=row.slug, name=row.name)
@@ -163,7 +177,7 @@ async def _in_place(
     if asked is not None:
         return await _existing(redis, asked.slug, asked.name, custom=True)
     known = [i for i in await definitions_db.open_industries(db) if i.location is None]
-    base = await _resolve(db, key, known, model)
+    base = await _resolve(db, key, known, model, allow_new=allow_new)
     if isinstance(base, IndustryRequestOut):
         return base
     refused = await _room(db, allow_new)
@@ -186,7 +200,9 @@ async def _in_place(
         "asked_as": asked_as,
         "location": place,
     }
-    row = await definitions_db.create(db, values=values)
+    row = await definitions_db.create(db, values=values, max_new_per_day=MAX_NEW_PER_DAY)
+    if row is None:
+        return IndustryRequestOut(status="daily_limit")
     await start_seed(redis, row.slug)
     logger.info("industry_request.defined", extra={"extra_fields": {"industry": row.slug}})
     return IndustryRequestOut(status="created", slug=row.slug, name=row.name)

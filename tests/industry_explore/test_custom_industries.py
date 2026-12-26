@@ -225,15 +225,64 @@ async def test_non_industries_and_the_daily_cap(db_session, jobs_on, monkeypatch
         await industry_requests.request_industry(db_session, words="?", redis=redis)
     ).status == "not_an_industry"
 
+    # Refused before the model: a request that cannot make a new industry
+    # costs no call.
     held = await industry_requests.request_industry(
         db_session, words="logistics", redis=redis, allow_new=False, model=model_step(calls=calls)
     )
-    assert held.status == "not_found" and calls == ["hello there", "logistics"]
+    assert held.status == "not_found" and calls == ["hello there"]
     monkeypatch.setattr(industry_requests, "MAX_NEW_PER_DAY", 0)
     capped = await industry_requests.request_industry(
         db_session, words="logistics", redis=redis, model=model_step(calls=calls)
     )
-    assert capped.status == "daily_limit" and redis.jobs == []
+    assert capped.status == "daily_limit" and redis.jobs == [] and calls == ["hello there"]
+    in_place = await industry_requests.request_industry(
+        db_session, words="logistics", location="Kenya", redis=redis, model=model_step(calls=calls)
+    )
+    assert in_place.status == "daily_limit" and calls == ["hello there"]
+
+
+async def test_nothing_is_asked_or_stored_while_explore_is_off(db_session, jobs_on, monkeypatch):
+    monkeypatch.setattr(job.settings, "industry_explore_enabled", False)
+    redis, calls = Redis(), []
+    out = await industry_requests.request_industry(
+        db_session, words="Product design", redis=redis, model=model_step(calls=calls)
+    )
+    assert out.status == "unavailable" and calls == [] and redis.jobs == []
+    assert await definitions_db.by_asked(db_session, "product design") is None
+
+
+async def test_the_daily_limit_holds_for_asks_at_the_same_moment(test_database_url):
+    """Two asks on two connections at once, one place left: one is stored."""
+    import asyncio
+
+    from sqlalchemy import delete
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from app.pipelines.industry_explore.models.industry_definition import IndustryDefinition
+
+    def values(slug: str) -> dict:
+        return {
+            "slug": slug, "name": slug, "blurb": "b", "sub_industries": [],
+            "hint_words": [], "asked_as": slug.replace("-", " "),
+        }  # fmt: skip
+
+    engine = create_async_engine(test_database_url)
+    slugs = ("race-one", "race-two")
+    try:
+        async with AsyncSession(engine) as db:
+            room = await definitions_db.created_today(db) + 1
+        async with AsyncSession(engine) as a, AsyncSession(engine) as b:
+            rows = await asyncio.gather(
+                definitions_db.create(a, values=values(slugs[0]), max_new_per_day=room),
+                definitions_db.create(b, values=values(slugs[1]), max_new_per_day=room),
+            )
+        assert sum(row is not None for row in rows) == 1
+    finally:
+        async with AsyncSession(engine) as db:
+            await db.execute(delete(IndustryDefinition).where(IndustryDefinition.slug.in_(slugs)))
+            await db.commit()
+        await engine.dispose()
 
 
 async def test_the_model_match_is_saved_and_never_asked_again(
