@@ -417,6 +417,21 @@ def test_the_policy_turns_both_rules_on():
     assert DEFAULT_POLICY.hold_min_total > 1 and DEFAULT_POLICY.hold_release_after_runs > 1
 
 
+def test_the_daily_start_is_spread_out():
+    from datetime import timedelta
+
+    from app.pipelines.industry_explore.jobs.refresh_industries import (
+        START_SPREAD,
+        start_delays,
+    )
+
+    assert start_delays(0) == [] and start_delays(1) == [timedelta(0)]
+    assert start_delays(3) == [timedelta(0), timedelta(minutes=2), timedelta(minutes=4)]
+    many = start_delays(500)
+    assert many[0] == timedelta(0) and many[-1] <= START_SPREAD
+    assert all(b > a for a, b in zip(many, many[1:], strict=False))
+
+
 def test_people_with_research_titles_are_researchers_founders_stay_founders():
     from app.pipelines.industry_explore.steps.people.rules import pick
     from app.schemas.company_people import Affiliation, PersonView, Role

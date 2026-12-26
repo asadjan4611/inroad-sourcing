@@ -59,19 +59,37 @@ def _homepage_reader(policy: IndustryRefreshPolicy) -> HomepageReader | None:
     return HomepageReader(SafeFetcher(READ_POLICY), max_chars=policy.max_description_chars)
 
 
+# The daily start spreads the industries out on the shared worker, so user
+# research queued meanwhile is not stuck behind all of them: one every
+# STAGGER, all within SPREAD (well under PENDING_ABANDONED_AFTER, so a
+# deferred row is never failed as a lost dispatch).
+START_STAGGER = timedelta(minutes=2)
+START_SPREAD = timedelta(minutes=90)
+
+
+def start_delays(count: int) -> list[timedelta]:
+    """When each of `count` industries starts after the daily cron: the
+    first at once, then one per stagger, closer together when there are
+    so many that the stagger would pass the spread."""
+    if count <= 1:
+        return [timedelta(0)] * count
+    step = min(START_STAGGER, START_SPREAD / (count - 1))
+    return [step * i for i in range(count)]
+
+
 async def start_industry_refreshes(ctx: dict[str, Any]) -> None:
     """One row per open industry for today, enqueued under a job id that
     names the row and attempt, so a second start the same day enqueues
-    nothing new."""
+    nothing new. The jobs are deferred one after another (start_delays)."""
     if not settings.industry_explore_enabled:
         return
     async with _sessions() as db:
         industries = await definitions_db.open_industries(db)
-    for industry in industries:
-        await start_one(ctx["redis"], industry.slug)
+    for industry, delay in zip(industries, start_delays(len(industries)), strict=True):
+        await start_one(ctx["redis"], industry.slug, defer_by=delay)
 
 
-async def start_one(redis: Any, slug: str) -> None:
+async def start_one(redis: Any, slug: str, *, defer_by: timedelta | None = None) -> None:
     """Today's refresh of one industry, unless it already ran today."""
     today = datetime.now(UTC).date()
     async with _sessions() as db:
@@ -79,7 +97,12 @@ async def start_one(redis: Any, slug: str) -> None:
     if row.status != "pending":
         return
     try:
-        await redis.enqueue_job(JOB_NAME, str(row.id), _job_id=refresh_job_id(row.id, row.attempt))
+        await redis.enqueue_job(
+            JOB_NAME,
+            str(row.id),
+            _job_id=refresh_job_id(row.id, row.attempt),
+            _defer_by=defer_by if defer_by else None,
+        )
     except Exception as exc:  # noqa: BLE001 - one industry never stops the others
         logger.warning(
             "industry_refresh.enqueue_failed",
