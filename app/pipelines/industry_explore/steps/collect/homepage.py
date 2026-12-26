@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 from app.discovery.robots_policy import RobotsPolicy
 from app.domain.budget import JobBoardBudget
 from app.domain.job_board import JobBoardPolicy
-from app.net.fetcher import SafeFetcher
+from app.net.fetcher import FetchError, SafeFetcher
 from app.pipelines.industry_explore.shared.text import squash
 
 
@@ -130,12 +130,14 @@ class HomepageReader:
         return SiteRead(domain, ok=True, text=text, url=url)
 
     async def _robots(self, domain: str, hosts: frozenset[str]) -> RobotsPolicy:
+        """RFC 9309, as the research crawl reads it: 4xx other than 429 means
+        no rules; 429, 5xx or a failed fetch means nothing may be read."""
         try:
             response = await self._fetcher.fetch(
                 f"https://{domain}/robots.txt", budget=self._budget, allowed_hosts=hosts
             )
-        except Exception:  # noqa: BLE001 - unreachable robots.txt never blocks (RFC 9309)
-            return RobotsPolicy.allow_all()
-        if not response.is_success:
-            return RobotsPolicy.allow_all()
-        return RobotsPolicy.parse(response.body.decode("utf-8", errors="replace"))
+        except FetchError as exc:
+            return RobotsPolicy.for_fetch_failure(exc.reason)
+        except Exception:  # noqa: BLE001 - an unknown failure is a failure: disallow
+            return RobotsPolicy.disallow_all()
+        return RobotsPolicy.from_response(response.status_code, response.body)
