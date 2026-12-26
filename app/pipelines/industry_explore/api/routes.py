@@ -41,7 +41,11 @@ async def request_industry(
     """An industry a person typed: the one we have, or a new one defined now
     and built in the background. Public words only, never who asked."""
     return await industry_requests.request_industry(
-        db, words=body.words, location=body.location, redis=get_redis_pool()
+        db,
+        words=body.words,
+        location=body.location,
+        allow_new=body.allow_new,
+        redis=get_redis_pool(),
     )
 
 
