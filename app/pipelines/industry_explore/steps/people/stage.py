@@ -1,7 +1,8 @@
 """Step 4c: people worth following, with one line that says why. Three
 public sources, no contact channel from any of them (Explore is for
 learning, not reaching out), the same list for every user:
-- founders a company's YC page names (stored by lead enrichment);
+- founders a company's YC page names (stored by lead enrichment), each
+  checked against the suppression ledger like the site read;
 - investors whose own portfolio page lists companies of this industry;
 - founders and leaders a company's own site names, read through the people
   collector's read path (opt-outs, suppression and currency rules apply),
@@ -48,13 +49,17 @@ class PeopleStage:
             founders = await companies_db.listed_founders(
                 db, domains=domains, per_company=per_company
             )
+            # The same suppression and erasure check as the site read.
+            allowed = await people_api.unsuppressed_names(
+                db, [(f.domain, f.name) for f in founders]
+            )
             listings = await companies_db.portfolio_listings(db, domains=domains)
 
         people = list(site)
         named = {(p.domain, p.name.casefold()) for p in site}
         for f in founders:
             company = by_domain[f.domain]
-            if (f.domain, f.name.casefold()) in named:
+            if (f.domain, f.name) not in allowed or (f.domain, f.name.casefold()) in named:
                 continue
             named.add((f.domain, f.name.casefold()))
             people.append(

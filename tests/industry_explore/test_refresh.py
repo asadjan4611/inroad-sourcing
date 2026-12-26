@@ -318,12 +318,20 @@ async def test_the_job_does_nothing_while_explore_is_off(db_session, monkeypatch
 
 
 async def test_people_come_from_yc_pages_and_investor_portfolios(
-    db_session, stored_industries, sessions
+    db_session, stored_industries, sessions, monkeypatch
 ):
     from datetime import UTC, datetime
 
-    from app.models.portfolio import PortfolioEntry
+    from pydantic import SecretStr
 
+    from app.core.settings import settings
+    from app.models.portfolio import PortfolioEntry
+    from tests.people_helpers import TEST_KEY_V1, b64
+
+    # YC names pass the suppression check, which needs the keyring.
+    monkeypatch.setattr(
+        settings, "people_suppression_keys", SecretStr(f"1:active:{b64(TEST_KEY_V1)}")
+    )
     await seed(db_session)
     volt = await db_session.scalar(
         select(RegisterDiscovery).where(RegisterDiscovery.external_id == "volt.io")

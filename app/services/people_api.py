@@ -55,7 +55,7 @@ from app.domain.people_currency import (
     assess_channel,
     assess_roles,
 )
-from app.domain.people_keys import name_key_form
+from app.domain.people_keys import name_key, name_key_form
 from app.domain.people_suppression import (
     Keyring,
     SubjectIdentifiers,
@@ -321,6 +321,41 @@ async def read_company_people(
         limit=limit,
         next_cursor=_encode_cursor(page[-1].first_observed_at, page[-1].id) if more else None,
     )
+
+
+async def unsuppressed_names(
+    db: AsyncSession, named: list[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    """The (domain, display name) pairs from another public source (a YC
+    page) that no suppression matches: the same ledger the site read checks,
+    so an opted-out domain, an erased person (person or any-domain key) is
+    never published. Fails closed: with the keyring unusable, none pass."""
+    if not named:
+        return set()
+    try:
+        keyring = load_keyring(settings)
+        keyring.require_versions(await ledger.versions_in_use(db))
+    except SuppressionUnavailableError as exc:
+        logger.error("people.names.suppression_unavailable", extra=_fields(code=exc.code.value))
+        return set()
+    subjects: dict[tuple[str, str], SubjectIdentifiers] = {}
+    for domain, name in named:
+        try:
+            normalized = people_domain(domain)
+            subjects[(domain, name)] = SubjectIdentifiers(
+                domain=normalized, name_key=name_key(name), name_key_form=name_key_form(name)
+            )
+        except (AppError, ValueError):
+            continue  # no usable key: not published
+    keys: list[SuppressionKey] = []
+    for subject in subjects.values():
+        keys.append(domain_key(subject.domain))
+        for kind, fields in subject.hmac_subjects():
+            keys.extend(lookup_keys(kind, fields, keyring))
+    present = await ledger.load_matches(db, keys)
+    return {
+        pair for pair, subject in subjects.items() if not matched_kinds(subject, present, keyring)
+    }
 
 
 async def _suppressed(
