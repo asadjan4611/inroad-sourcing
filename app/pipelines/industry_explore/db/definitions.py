@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, time
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +52,25 @@ async def alias(db: AsyncSession, words: str) -> str | None:
 async def save_alias(db: AsyncSession, *, words: str, slug: str, model: str | None) -> None:
     await db.execute(
         insert(IndustryAlias).values(words=words, slug=slug, model=model).on_conflict_do_nothing()
+    )
+    await db.commit()
+
+
+async def seeded(db: AsyncSession, slug: str) -> bool:
+    """Whether the industry's one seed has already run."""
+    return (
+        await db.scalar(
+            select(IndustryDefinition.seeded_at.is_not(None)).where(IndustryDefinition.slug == slug)
+        )
+        is True
+    )
+
+
+async def mark_seeded(db: AsyncSession, slug: str) -> None:
+    await db.execute(
+        update(IndustryDefinition)
+        .where(IndustryDefinition.slug == slug, IndustryDefinition.seeded_at.is_(None))
+        .values(seeded_at=func.now())
     )
     await db.commit()
 

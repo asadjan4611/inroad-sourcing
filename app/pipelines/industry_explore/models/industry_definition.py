@@ -35,6 +35,8 @@ class IndustryDefinition(Base):
     # The country or region it was asked for; null means anywhere.
     location: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Set once its seed has run, also when the seed found nothing.
+    seeded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
