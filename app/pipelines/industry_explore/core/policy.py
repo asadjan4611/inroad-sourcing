@@ -67,6 +67,9 @@ class IndustryRefreshPolicy:
     # A fall still there on this many refreshes in a row is the new level,
     # not a broken source: that run publishes with no one approving it.
     hold_release_after_runs: int = 3
+    # Packages kept per industry: the newest published versions. Older ones
+    # keep their row and totals, not the package.
+    packages_kept: int = 5
     # An industry a person asked for goes live with no one approving it, so
     # its first version needs at least this many sorted, quoted companies.
     custom_first_publish_min_companies: int = 5

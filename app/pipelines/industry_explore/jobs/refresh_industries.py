@@ -209,6 +209,10 @@ async def refresh_industry(ctx: dict[str, Any], refresh_id: str) -> None:
             publish=state.publish,
             hold_reason=state.hold_reason,
         )  # fmt: skip
+        if written:
+            await refresh_db.prune_packages(
+                db, industry_slug=industry.slug, keep=policy.packages_kept
+            )
     logger.info(
         "industry_refresh.completed" if written else "industry_refresh.stale_result_discarded",
         extra={

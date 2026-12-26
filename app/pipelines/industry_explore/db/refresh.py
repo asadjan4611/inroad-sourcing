@@ -7,7 +7,7 @@ nothing. Publishing gives the next version inside that same statement."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -183,15 +183,71 @@ async def latest_published(db: AsyncSession, *, industry_slug: str) -> Refresh |
     )
 
 
-async def latest_published_all(db: AsyncSession) -> list[Refresh]:
-    """The newest published version of every industry, one row each."""
-    rows = await db.scalars(
-        select(Refresh)
+@dataclass(frozen=True)
+class PublishedVersion:
+    """What the industry list shows of one version: never the package."""
+
+    industry_slug: str
+    name: str | None
+    version: int
+    published_at: datetime
+    totals: dict[str, Any] | None
+
+
+async def latest_published_all(db: AsyncSession) -> list[PublishedVersion]:
+    """The newest published version of every industry, one row each. Only
+    the columns the list needs: the package JSON is never loaded."""
+    rows = await db.execute(
+        select(
+            Refresh.industry_slug,
+            Refresh.result["name"].astext.label("name"),
+            Refresh.version,
+            func.coalesce(Refresh.published_at, Refresh.completed_at, Refresh.created_at).label(
+                "published_at"
+            ),
+            Refresh.totals,
+        )
         .where(Refresh.version.is_not(None))
         .order_by(Refresh.industry_slug, Refresh.version.desc())
         .ext(distinct_on(Refresh.industry_slug))
     )
-    return list(rows)
+    return [
+        PublishedVersion(row.industry_slug, row.name, row.version, row.published_at, row.totals)
+        for row in rows
+    ]
+
+
+async def prune_packages(db: AsyncSession, *, industry_slug: str, keep: int) -> int:
+    """Drops the package JSON of old refreshes of one industry: kept are the
+    newest `keep` published versions and the newest held one (a person may
+    still approve it). The rows, their totals and versions stay."""
+    newest_published = (
+        select(Refresh.id)
+        .where(Refresh.industry_slug == industry_slug, Refresh.version.is_not(None))
+        .order_by(Refresh.version.desc())
+        .limit(keep)
+    )
+    newest_held = (
+        select(Refresh.id)
+        .where(Refresh.industry_slug == industry_slug, Refresh.publish_state == "held")
+        .order_by(Refresh.completed_at.desc())
+        .limit(1)
+    )
+    outcome = cast(
+        CursorResult[Any],
+        await db.execute(
+            update(Refresh)
+            .where(
+                Refresh.industry_slug == industry_slug,
+                Refresh.result.is_not(None),
+                Refresh.id.not_in(newest_published),
+                Refresh.id.not_in(newest_held),
+            )
+            .values(result=None)
+        ),
+    )
+    await db.commit()
+    return outcome.rowcount
 
 
 async def held_for_drop_since(db: AsyncSession, *, industry_slug: str, since: Any) -> int:

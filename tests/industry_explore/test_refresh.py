@@ -384,3 +384,45 @@ async def test_a_company_only_in_the_company_file_waits_for_its_site(
         assert [c.domain for c in state.package.companies] == ["file.io"]
     finally:
         del COMPANIES["file.io"]
+
+
+async def test_old_packages_are_pruned_and_the_list_reads_no_package(db_session):
+    from datetime import UTC, datetime
+
+    from app.pipelines.industry_explore.models.industry_refresh import IndustryRefresh
+
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    rows = []
+    for day in range(6):
+        held = day in (1, 4)
+        rows.append(
+            IndustryRefresh(
+                industry_slug="climate-tech", run_date=TODAY + timedelta(days=day),
+                status="completed", result={"name": "Climate tech", "day": day},
+                totals={"companies": 20 + day}, completed_at=start + timedelta(days=day),
+                publish_state="held" if held else "published",
+                hold_reason="companies_dropped:20->5" if held else None,
+                version=None if held else day + 1,
+                published_at=None if held else start + timedelta(days=day),
+            )
+        )  # fmt: skip
+    db_session.add_all(rows)
+    await db_session.commit()
+
+    assert (
+        await refresh_db.held_for_drop_since(
+            db_session, industry_slug="climate-tech", since=start + timedelta(days=2)
+        )
+        == 1
+    )
+    assert await refresh_db.prune_packages(db_session, industry_slug="climate-tech", keep=2) == 3
+    for row in rows:
+        await db_session.refresh(row)
+    kept = sorted(row.result["day"] for row in rows if row.result is not None)
+    assert kept == [3, 4, 5]  # two newest versions and the newest held one
+    assert all(row.totals for row in rows)
+
+    [listed] = (await service.list_industries(db_session)).industries
+    assert (listed.slug, listed.name, listed.version, listed.totals.companies) == (
+        "climate-tech", "Climate tech", 6, 25,
+    )  # fmt: skip
