@@ -20,7 +20,8 @@ if config.config_file_name is not None:
 # overrides it via config.attributes["configure_url"] instead of touching
 # .env, so the two never fight over which URL wins.
 db_url = config.attributes.get("configure_url") or settings.database_url
-config.set_main_option("sqlalchemy.url", db_url)
+# A password with a % in it is valid in the URL but special to the config file format.
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

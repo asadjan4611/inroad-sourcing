@@ -255,9 +255,20 @@ def _wrap(job: CronJob, entry: ScheduledJob, service: str, queue: str) -> None:
 
     @functools.wraps(original)
     async def recorded(ctx: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        # The local run-all job intentionally reuses one context across crons.
+        for field in (
+            "scheduled_report",
+            "scheduled_counts",
+            "scheduled_outcome",
+            "scheduled_error_code",
+            "scheduled_lock_skipped",
+        ):
+            ctx.pop(field, None)
         redis = ctx["redis"]
         # Lock failure is deliberately closed; recording failure is deliberately open.
-        async with job_lock(redis, f"{prefix}:{entry.key}:lock", entry.timeout_seconds) as acquired:
+        async with job_lock(
+            redis, f"scheduled:{service}:{entry.key}:lock", entry.timeout_seconds
+        ) as acquired:
             if not acquired:
                 ctx["scheduled_lock_skipped"] = True
                 return None
@@ -384,16 +395,19 @@ async def startup(ctx: dict[str, Any], catalog: Sequence[ScheduledJob]) -> None:
 
     async def publish() -> None:
         async with asyncio.timeout(IO_TIMEOUT):
-            await ctx["redis"].set(f"{prefix}:since", now.isoformat(), nx=True)
-            await ctx["redis"].set(
-                f"{prefix}:catalog",
-                json.dumps(
-                    {
-                        "published_at": now.isoformat(),
-                        "jobs": [job.model_dump(mode="json") for job in catalog],
-                    }
-                ),
-            )
+            async with ctx["redis"].pipeline(transaction=True) as pipe:
+                pipe.set(f"{prefix}:since", now.isoformat(), nx=True)
+                pipe.set(
+                    f"{prefix}:catalog",
+                    json.dumps(
+                        {
+                            "published_at": now.isoformat(),
+                            "jobs": [job.model_dump(mode="json") for job in catalog],
+                        }
+                    ),
+                )
+                pipe.set(f"scheduled:{service}:worker-queue", queue)
+                await pipe.execute()
 
     await _safe(publish())
 
@@ -401,6 +415,10 @@ async def startup(ctx: dict[str, Any], catalog: Sequence[ScheduledJob]) -> None:
 async def read(redis: Any, *, service: str, queue: str) -> ScheduledJobsOut:
     now, prefix = datetime.now(UTC), _prefix(service, queue)
     async with asyncio.timeout(5):
+        worker_queue = await redis.get(f"scheduled:{service}:worker-queue")
+        if worker_queue:
+            queue = worker_queue.decode() if isinstance(worker_queue, bytes) else worker_queue
+            prefix = _prefix(service, queue)
         async with redis.pipeline(transaction=False) as pipe:
             pipe.get(f"{prefix}:catalog")
             pipe.get(f"{prefix}:since")
@@ -424,12 +442,19 @@ async def read(redis: Any, *, service: str, queue: str) -> ScheduledJobsOut:
         result.jobs = [ScheduledJob.model_validate(job) for job in published["jobs"]]
         days = [(now - timedelta(days=offset)).date() for offset in range(29, -1, -1)]
         recorded = [job for job in result.jobs if job.tracking == "redis"]
-        async with redis.pipeline(transaction=False) as pipe:
+        async with redis.pipeline(transaction=True) as pipe:
             for job in recorded:
                 key = f"{prefix}:{job.key}"
                 pipe.get(f"{key}:active")
                 pipe.zrevrangebyscore(
-                    f"{key}:history", "+inf", now.timestamp() - KEEP_SECONDS, start=0, num=MAX_RUNS
+                    f"{key}:history", "+inf", now.timestamp() - KEEP_SECONDS, start=0, num=50
+                )
+                pipe.zrevrangebyscore(
+                    f"{key}:history",
+                    "+inf",
+                    (now - timedelta(days=1)).timestamp(),
+                    start=0,
+                    num=MAX_RUNS,
                 )
                 pipe.get(f"{key}:success")
                 for day in days:
@@ -442,15 +467,21 @@ async def read(redis: Any, *, service: str, queue: str) -> ScheduledJobsOut:
             if job.tracking != "redis":
                 continue
             job.history_available = True
-            active, rows, success = next(data), next(data), next(data)
+            active, rows, today, success = next(data), next(data), next(data), next(data)
             runs = [ScheduledRun.model_validate_json(row) for row in rows]
             pending = _project(ScheduledRun.model_validate_json(active), now) if active else None
+            # A completion between pipeline reads must not count one attempt twice.
+            if pending and any(run.id == pending.id for run in runs):
+                pending = None
             if pending:
                 runs.insert(0, pending)
             runs.sort(key=lambda run: run.started_at, reverse=True)
             job.recent_runs = runs[:50]
             job.last_run = runs[0] if runs else None
-            for run in runs:
+            last_day = [ScheduledRun.model_validate_json(row) for row in today]
+            if pending:
+                last_day.append(pending)
+            for run in last_day:
                 if run.started_at >= now - timedelta(days=1):
                     setattr(job.counts_24h, run.status, getattr(job.counts_24h, run.status) + 1)
             if success:

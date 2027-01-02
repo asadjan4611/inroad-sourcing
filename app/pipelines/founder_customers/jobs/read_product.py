@@ -17,6 +17,7 @@ from app.core.olostep_cache import RedisOlostepCache
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
 from app.domain.olostep import DEFAULT_OLOSTEP_POLICY, OlostepCallBudget
+from app.jobs.scheduled import report_job
 from app.llm.factory import structured_provider
 from app.net import web_access
 from app.net.web_access import WebAccess
@@ -149,6 +150,7 @@ async def recover_product_reads(ctx: dict[str, Any]) -> None:
         await ctx["redis"].enqueue_job(
             JOB_NAME, str(read_id), _job_id=product_read_job_id(read_id, attempt)
         )
+    report_job(ctx, expired=abandoned, failed=lost, processed=len(stale))
     if abandoned or lost or stale:
         logger.warning(
             "product_read.recovery_sweep",

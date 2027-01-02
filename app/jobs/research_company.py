@@ -58,6 +58,7 @@ from app.domain.research_outcomes import (
 from app.domain.website_discovery import DiscoveryFatalError
 from app.jobs.described_jobs import DbDescribedJobs
 from app.jobs.job_scan_sink import PersistingJobScanSink
+from app.jobs.scheduled import report_job
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.failover_provider import FailoverProvider
 from app.llm.gemini_provider import GeminiProvider
@@ -510,6 +511,7 @@ async def recover_research_runs(ctx: dict[str, Any]) -> None:
             JOB_NAME, str(run.run_id), _job_id=research_job_id(run.run_id, run.attempt)
         )
         requeued += job is not None
+    report_job(ctx, expired=len(abandoned), failed=len(lost), recovered=requeued)
     if abandoned or lost or requeued:
         logger.warning(
             "research.recovery_sweep",

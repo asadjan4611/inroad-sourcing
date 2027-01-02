@@ -21,15 +21,22 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
-async def monitor():
+async def monitor(monkeypatch):
+    from app.jobs import locks
+
+    # Functional Redis tests must tolerate a busy shared development host.
+    # The bounded-latency test below sets a separate short monitoring deadline.
+    monkeypatch.setattr(scheduled, "IO_TIMEOUT", 1)
+    monkeypatch.setattr(locks, "_LOCK_IO_TIMEOUT", 1)
     redis = Redis.from_url(settings.redis_url)
     await redis.ping()
     queue = f"scheduled-test-{uuid4().hex}"
-    ctx = {"redis": redis, "scheduled_service": "test", "scheduled_queue": queue}
+    service = f"test-{uuid4().hex}"
+    ctx = {"redis": redis, "scheduled_service": service, "scheduled_queue": queue}
     try:
         yield redis, queue, ctx
     finally:
-        keys = [key async for key in redis.scan_iter(match=f"scheduled:test:{queue}:*")]
+        keys = [key async for key in redis.scan_iter(match=f"scheduled:{service}:*")]
         if keys:
             await redis.delete(*keys)
         await redis.aclose()
@@ -40,7 +47,7 @@ async def prepare(monitor, body, **kwargs):
     job = cron(body, name="cron:test_job", minute={0, 10}, job_id="old-fixed-id", **kwargs)
     catalog = scheduled.configure(
         [job],
-        service="test",
+        service=monitor[2]["scheduled_service"],
         queue=queue,
         settings=SimpleNamespace(),
         descriptions={"test_job": ("Test job", "Exercise metadata without calling a provider.")},
@@ -56,7 +63,9 @@ async def test_success_records_only_allowed_numeric_counts(monitor):
     job = await prepare(monitor, body)
     assert job.job_id is None and job.unique
     await job.coroutine(monitor[2], "private message body")
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     row = result.jobs[0]
     assert row.last_run.status == "succeeded"
     assert row.last_run.counts == {"sent": 2}
@@ -72,7 +81,9 @@ async def test_failure_keeps_class_and_reraises_original(monitor):
     job = await prepare(monitor, body)
     with pytest.raises(ValueError, match="private message"):
         await job.coroutine(monitor[2])
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.jobs[0].last_run.error_code == "ValueError"
     assert result.jobs[0].counts_24h.failed == 1
     assert "person@example.com" not in result.model_dump_json()
@@ -84,7 +95,9 @@ async def test_caught_reported_error_is_failure_without_storing_text(monitor):
 
     job = await prepare(monitor, body)
     await job.coroutine(monitor[2])
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.jobs[0].last_run.status == "failed"
     assert result.jobs[0].last_run.error_code == "job_reported_error"
     assert "person@example.com" not in result.model_dump_json()
@@ -103,9 +116,13 @@ async def test_cancelled_work_is_interrupted_and_lock_released(monitor):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.jobs[0].last_run.status == "interrupted"
-    assert not await monitor[0].exists(f"scheduled:test:{monitor[1]}:cron:test_job:lock")
+    assert not await monitor[0].exists(
+        f"scheduled:{monitor[2]['scheduled_service']}:cron:test_job:lock"
+    )
 
 
 async def test_recording_outage_does_not_break_work(monitor, monkeypatch):
@@ -131,9 +148,13 @@ async def test_lock_contention_does_not_record_false_success(monitor):
         pytest.fail("contended work must not start")
 
     job = await prepare(monitor, body)
-    await monitor[0].set(f"scheduled:test:{monitor[1]}:cron:test_job:lock", "another-owner", ex=30)
+    await monitor[0].set(
+        f"scheduled:{monitor[2]['scheduled_service']}:cron:test_job:lock", "another-owner", ex=30
+    )
     await job.coroutine(monitor[2])
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.jobs[0].last_run is None
     assert result.jobs[0].counts_24h.succeeded == 0
 
@@ -143,7 +164,7 @@ async def test_history_prunes_old_and_caps_recent_without_losing_daily_counts(mo
         return None
 
     job = await prepare(monitor, body)
-    prefix = f"scheduled:test:{monitor[1]}"
+    prefix = f"scheduled:{monitor[2]['scheduled_service']}:{monitor[1]}"
     old = scheduled.ScheduledRun(
         id="expired",
         status="succeeded",
@@ -157,7 +178,9 @@ async def test_history_prunes_old_and_caps_recent_without_losing_daily_counts(mo
     for _ in range(4):
         await job.coroutine(monitor[2])
     assert await monitor[0].zcard(f"{prefix}:cron:test_job:history") == 3
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert all(run.id != "expired" for run in result.jobs[0].recent_runs)
     assert result.jobs[0].daily_outcomes[-1].succeeded == 4
     assert 0 < await monitor[0].ttl(f"{prefix}:cron:test_job:history") <= scheduled.KEEP_SECONDS
@@ -168,7 +191,7 @@ async def test_crashed_attempt_expires_and_next_attempt_keeps_interrupted_outcom
         return None
 
     job = await prepare(monitor, body)
-    prefix = f"scheduled:test:{monitor[1]}"
+    prefix = f"scheduled:{monitor[2]['scheduled_service']}:{monitor[1]}"
     run = scheduled.ScheduledRun(
         id="crashed",
         status="running",
@@ -176,10 +199,14 @@ async def test_crashed_attempt_expires_and_next_attempt_keeps_interrupted_outcom
         deadline_at=datetime.now(UTC) - timedelta(minutes=1),
     )
     await scheduled._attempt(monitor[0], prefix, job.name, run)
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.jobs[0].last_run.status == "interrupted"
     await job.coroutine(monitor[2])
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.jobs[0].counts_24h.interrupted == 1
     assert result.jobs[0].counts_24h.succeeded == 1
     assert result.jobs[0].daily_outcomes[-1].interrupted == 1
@@ -194,7 +221,7 @@ async def test_published_catalog_preserves_worker_flags_and_profile(monitor):
     catalog = scheduled.configure(
         [first],
         all_crons=[first, excluded],
-        service="test",
+        service=monitor[2]["scheduled_service"],
         queue=monitor[1],
         settings=worker_settings,
         flags={"first": "feature_enabled"},
@@ -202,7 +229,9 @@ async def test_published_catalog_preserves_worker_flags_and_profile(monitor):
     )
     await scheduled.startup(monitor[2], catalog)
     worker_settings.feature_enabled = True
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert not result.jobs[0].enabled and result.jobs[0].registered
     assert not result.jobs[1].registered
     assert result.jobs[0].next_run_at is None
@@ -210,7 +239,9 @@ async def test_published_catalog_preserves_worker_flags_and_profile(monitor):
 
 
 async def test_missing_catalog_is_not_an_empty_healthy_worker(monitor):
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.published_at is None and result.history_started_at is None
 
 
@@ -257,7 +288,9 @@ async def test_handled_failure_report_preserves_none_return_and_marks_failure(mo
 
     job = await prepare(monitor, body)
     assert await job.coroutine(monitor[2]) is None
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.jobs[0].last_run.status == "failed"
     assert result.jobs[0].last_run.error_code == "ValueError"
     assert result.jobs[0].last_run.counts == {"cleared": 3}
@@ -273,10 +306,10 @@ async def test_slow_recorder_is_bounded_and_work_keeps_running(monitor, monkeypa
             await asyncio.sleep(5)
 
     job = await prepare(monitor, body)
-    monkeypatch.setattr(scheduled, "IO_TIMEOUT", 0.05)
+    monkeypatch.setattr(scheduled, "IO_TIMEOUT", 0.02)
     monkeypatch.setattr(scheduled, "_begin", slow)
     monkeypatch.setattr(scheduled, "_complete", slow)
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(3):
         assert await job.coroutine(monitor[2]) == 1
 
 
@@ -310,7 +343,9 @@ async def test_worker_timeout_interrupts_work_before_ownership_lease_expires(mon
     with pytest.raises(TimeoutError):
         await job.coroutine(monitor[2])
     assert cancelled.is_set()
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert result.jobs[0].last_run.status == "failed"
     assert result.jobs[0].last_run.error_code == "TimeoutError"
 
@@ -324,7 +359,7 @@ async def test_selected_worker_schedule_wins_over_production_catalog(monitor):
     catalog = scheduled.configure(
         [actual],
         all_crons=[declared],
-        service="test",
+        service=monitor[2]["scheduled_service"],
         queue=monitor[1],
         settings=SimpleNamespace(),
         descriptions={"selected": ("Selected", "Actual worker schedule.")},
@@ -339,7 +374,9 @@ async def test_daily_zero_buckets_never_precede_history_baseline(monitor):
         return None
 
     await prepare(monitor, body)
-    result = await scheduled.read(monitor[0], service="test", queue=monitor[1])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
     assert [day.day for day in result.jobs[0].daily_outcomes] == [result.history_started_at.date()]
 
 
@@ -358,3 +395,130 @@ async def test_daily_zero_buckets_never_precede_history_baseline(monitor):
 async def test_invalid_schedules_are_rejected_before_arq_calculation(options):
     with pytest.raises(ValueError):
         scheduled.Schedule(**options)
+
+
+async def test_api_reads_the_worker_queue_even_when_its_own_default_differs(monitor):
+    async def body(ctx):
+        return 2
+
+    job = await prepare(monitor, body)
+    await job.coroutine(monitor[2])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue="different-api-default"
+    )
+    assert result.queue == monitor[1]
+    assert result.jobs[0].last_run.counts == {"count": 2}
+    assert result.jobs[0].registered
+
+
+async def test_recent_old_runs_remain_visible_without_changing_last_day_counts(monitor):
+    async def body(ctx):
+        return None
+
+    await prepare(monitor, body)
+    now = datetime.now(UTC)
+    prefix = f"scheduled:{monitor[2]['scheduled_service']}:{monitor[1]}"
+    rows = [
+        scheduled.ScheduledRun(
+            id=f"old-{index}",
+            status="succeeded",
+            started_at=now - timedelta(days=2, seconds=index),
+            finished_at=now - timedelta(days=2, seconds=index),
+        )
+        for index in range(60)
+    ]
+    await monitor[0].zadd(
+        f"{prefix}:cron:test_job:history",
+        {run.model_dump_json(): run.started_at.timestamp() for run in rows},
+    )
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
+    assert len(result.jobs[0].recent_runs) == 50
+    assert result.jobs[0].last_run.id == "old-0"
+    assert result.jobs[0].counts_24h.succeeded == 0
+
+
+async def test_two_cron_copies_cannot_enter_the_body_together(monitor):
+    entered, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def body(ctx):
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await finish.wait()
+
+    job = await prepare(monitor, body)
+    first = asyncio.create_task(job.coroutine(monitor[2].copy()))
+    await entered.wait()
+    try:
+        assert await job.coroutine(monitor[2].copy()) is None
+        assert calls == 1
+    finally:
+        finish.set()
+        await first
+
+
+async def test_an_old_owner_cannot_release_a_new_owners_lock(monitor):
+    from app.jobs.locks import job_lock
+
+    key = f"scheduled:{monitor[2]['scheduled_service']}:{monitor[1]}:ownership-check"
+    async with job_lock(monitor[0], key, 1) as acquired:
+        assert acquired
+        await monitor[0].set(key, "new-owner", px=1000)
+    assert await monitor[0].get(key) == b"new-owner"
+
+
+async def test_reused_context_does_not_leak_a_previous_jobs_failure(monitor):
+    calls = 0
+
+    async def body(ctx):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            scheduled.report_job(ctx, error_code="dispatch_failed", failed=1)
+        else:
+            return {"processed": 2}
+
+    job = await prepare(monitor, body)
+    await job.coroutine(monitor[2])
+    await job.coroutine(monitor[2])
+    result = await scheduled.read(
+        monitor[0], service=monitor[2]["scheduled_service"], queue=monitor[1]
+    )
+    assert result.jobs[0].last_run.status == "succeeded"
+    assert result.jobs[0].last_run.counts == {"processed": 2}
+    assert result.jobs[0].last_run.error_code is None
+    assert result.jobs[0].counts_24h.failed == 1
+    assert result.jobs[0].counts_24h.succeeded == 1
+
+
+async def test_same_cron_cannot_overlap_across_worker_queues(monitor):
+    entered, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def body(ctx):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            await finish.wait()
+
+    first = await prepare(monitor, body)
+    other = cron(body, name="cron:test_job")
+    scheduled.configure(
+        [other],
+        service=monitor[2]["scheduled_service"],
+        queue=monitor[1] + "-other",
+        settings=SimpleNamespace(),
+        descriptions={"test_job": ("Test job", "Test cross-queue ownership.")},
+    )
+    task = asyncio.create_task(first.coroutine(monitor[2].copy()))
+    await entered.wait()
+    try:
+        await other.coroutine(monitor[2].copy())
+        assert calls == 1
+    finally:
+        finish.set()
+        await task

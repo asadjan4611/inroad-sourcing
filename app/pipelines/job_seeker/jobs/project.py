@@ -28,7 +28,12 @@ async def project_opportunities(ctx: dict[str, Any]) -> None:
         logger.info("opportunity_index.disabled")
         return
     try:
-        await projection.run(async_session_factory)
+        counts = await projection.run(async_session_factory)
+        report_job(
+            ctx,
+            processed=sum(count for key, count in counts.items() if key != "skipped"),
+            skipped=counts.get("skipped", 0),
+        )
     except Exception as exc:  # noqa: BLE001 - logged without its message; the next run retries
         report_job(ctx, error_code=type(exc).__name__)
         logger.error(

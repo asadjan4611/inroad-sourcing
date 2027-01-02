@@ -142,6 +142,7 @@ async def recover_people_runs(ctx: dict[str, Any]) -> None:
         return await ctx["redis"].enqueue_job(name, run_id, _job_id=job_id)
 
     requeued = await redispatch_runs(recovery.rerun, enqueue)
+    report_job(ctx, expired=recovery.abandoned, recovered=requeued)
     if recovery.abandoned or requeued:
         logger.info(
             "people.recovery.sweep",

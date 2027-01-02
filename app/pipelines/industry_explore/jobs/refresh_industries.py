@@ -86,6 +86,7 @@ async def start_industry_refreshes(ctx: dict[str, Any]) -> None:
         return
     async with _sessions() as db:
         industries = await definitions_db.open_industries(db)
+    report_job(ctx, processed=len(industries))
     for industry, delay in zip(industries, start_delays(len(industries)), strict=True):
         await start_one(ctx["redis"], industry.slug, defer_by=delay, recorder=ctx)
 
@@ -282,6 +283,7 @@ async def recover_industry_refreshes(ctx: dict[str, Any]) -> None:
         await ctx["redis"].enqueue_job(
             JOB_NAME, str(refresh_id), _job_id=refresh_job_id(refresh_id, attempt)
         )
+    report_job(ctx, expired=abandoned, failed=lost, processed=len(stale))
     if abandoned or lost or stale:
         logger.warning(
             "industry_refresh.recovery_sweep",

@@ -41,6 +41,7 @@ from app.domain.llm import LLMCallBudget
 from app.domain.olostep import OlostepAuthError, OlostepCallBudget
 from app.domain.runtime_search import RuntimeSearchPolicy
 from app.jobs.described_jobs import DbDescribedJobs
+from app.jobs.scheduled import report_job
 from app.llm.gemini_provider import GeminiProvider
 from app.net import web_access
 from app.net.fetcher import SafeFetcher
@@ -339,6 +340,7 @@ async def recover_discovery_runs(ctx: dict[str, Any]) -> None:
         await ctx["redis"].enqueue_job(
             JOB_NAME, str(run_id), _job_id=discovery_job_id(run_id, attempt)
         )
+    report_job(ctx, expired=abandoned, failed=lost, processed=len(stale))
     if abandoned or lost or stale:
         logger.warning(
             "discovery.recovery_sweep",

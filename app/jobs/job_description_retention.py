@@ -43,7 +43,7 @@ async def clear_stale_job_descriptions(ctx: dict[str, Any]) -> None:
             if count < BATCH_SIZE:
                 break
     except Exception as exc:
-        report_job(ctx, error_code=type(exc).__name__)
+        report_job(ctx, error_code=type(exc).__name__, cleared=cleared)
         logger.error(
             "job_retention.failed",
             extra={"extra_fields": {"cleared": cleared, **exception_fields(exc)}},

@@ -16,6 +16,7 @@ from app.core.olostep_cache import RedisOlostepCache
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
 from app.domain.olostep import OlostepCallBudget
+from app.jobs.scheduled import report_job
 from app.llm.factory import structured_provider
 from app.net import web_access
 from app.net.fetcher import SafeFetcher
@@ -272,6 +273,7 @@ async def recover_people_searches(ctx: dict[str, Any]) -> None:
         await ctx["redis"].enqueue_job(
             JOB_NAME, str(search_id), _job_id=people_search_job_id(search_id, attempt)
         )
+    report_job(ctx, expired=abandoned, failed=lost, processed=len(stale))
     if abandoned or lost or stale:
         logger.warning(
             "people_search.recovery_sweep",

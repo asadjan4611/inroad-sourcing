@@ -187,7 +187,7 @@ class WorkerSettings:
             run_at_startup=False,
         ),
         # Hacker News hiring intake: does nothing unless HN_INTAKE_ENABLED.
-        # Its fixed job id keeps it to one run at a time across workers.
+        # Its expiring lease keeps it to one run at a time across workers.
         hn_intake_cron(),
         hn_job_intake_cron(),
         refresh_funding_index_cron(),
@@ -285,7 +285,6 @@ SCHEDULE_FLAGS: dict[str, str | tuple[str, ...]] = {
     "recover_people_runs": ("people_collection_enabled", "people_provider_first_party_enabled"),
     "clear_stale_job_descriptions": "job_description_retention_enabled",
     "start_industry_refreshes": "industry_explore_enabled",
-    "recover_industry_refreshes": "industry_explore_enabled",
     "project_opportunities": "opportunity_index_enabled",
 }
 WorkerSettings.schedule_catalog = configure(

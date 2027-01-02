@@ -41,6 +41,7 @@ from app.db.signal_run import RunClaim, RunClaimLostError
 from app.domain.signal_outcomes import RunErrorCode
 from app.domain.signal_policy import DEFAULT_SIGNAL_POLICY
 from app.domain.signals import SignalProvider
+from app.jobs.scheduled import report_job
 from app.services.company_signals import CompanySignalService, SignalFlags
 
 logger = logging.getLogger(__name__)
@@ -193,6 +194,7 @@ async def recover_signal_runs(ctx: dict[str, Any]) -> None:
             JOB_NAME, str(run.run_id), _job_id=_recovery_job_id(run)
         )
         requeued += job is not None
+    report_job(ctx, expired=abandoned, recovered=requeued)
     if abandoned or requeued:
         logger.info(
             "signals.recovery_sweep",
